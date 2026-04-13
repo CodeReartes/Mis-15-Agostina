@@ -1,0 +1,102 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: messages
+    // Document ID: auto-generated
+    // Fields:
+    //   - text: string (required, max 1000 chars) - The message content
+    //   - authorName: string (required, max 100 chars) - The name of the guest
+    //   - authorUid: string (required) - The UID of the guest
+    //   - createdAt: timestamp (required) - When the message was created
+    //
+    // Collection: photos
+    // Document ID: auto-generated
+    // Fields:
+    //   - url: string (required, max 1000000 chars) - The URL of the photo
+    //   - authorName: string (required, max 100 chars) - The name of the guest
+    //   - authorUid: string (required) - The UID of the guest
+    //   - createdAt: timestamp (required) - When the photo was created
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function isValidString(field, minLen, maxLen) {
+      return request.resource.data[field] is string &&
+             request.resource.data[field].size() >= minLen &&
+             request.resource.data[field].size() <= maxLen;
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+    function isValidMessage() {
+      return hasOnlyAllowedFields(['text', 'authorName', 'authorUid', 'createdAt']) &&
+             isValidString('text', 1, 1000) &&
+             isValidString('authorName', 1, 100) &&
+             request.resource.data.authorUid == request.auth.uid &&
+             request.resource.data.createdAt is timestamp;
+    }
+
+    function isValidPhoto() {
+      return hasOnlyAllowedFields(['url', 'authorName', 'authorUid', 'createdAt']) &&
+             request.resource.data.url is string &&
+             request.resource.data.url.size() <= 1000000 &&
+             isValidString('authorName', 1, 100) &&
+             request.resource.data.authorUid == request.auth.uid &&
+             request.resource.data.createdAt is timestamp;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+    
+    match /messages/{messageId} {
+      // Anyone can read messages (public guestbook)
+      allow read: if true;
+      // Only authenticated users can create messages
+      allow create: if isAuthenticated() && isValidMessage();
+      // Only the author can update their message, and they can't change the authorUid or createdAt
+      allow update: if isAuthenticated() && 
+                    isOwner(resource.data.authorUid) && 
+                    isValidMessage() &&
+                    request.resource.data.authorUid == resource.data.authorUid &&
+                    request.resource.data.createdAt == resource.data.createdAt;
+      // Only the author can delete their message
+      allow delete: if isAuthenticated() && isOwner(resource.data.authorUid);
+    }
+
+    match /photos/{photoId} {
+      // Anyone can read photos (public gallery)
+      allow read: if true;
+      // Only authenticated users can create photos
+      allow create: if isAuthenticated() && isValidPhoto();
+      // Only the author can update their photo, and they can't change the authorUid or createdAt
+      allow update: if isAuthenticated() && 
+                    isOwner(resource.data.authorUid) && 
+                    isValidPhoto() &&
+                    request.resource.data.authorUid == resource.data.authorUid &&
+                    request.resource.data.createdAt == resource.data.createdAt;
+      // Only the author can delete their photo
+      allow delete: if isAuthenticated() && isOwner(resource.data.authorUid);
+    }
+  }
+}
